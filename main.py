@@ -63,8 +63,11 @@ def run(dry_run: bool = False, config_path: Path | None = None) -> None:
             first_payment_date=loan["first_payment_date"],
             principal_payments=cfg.get("principal_payments", []) or [],
         )
+    current_balance = (
+        scenario_remaining["balance"] if scenario_remaining else loan["balance"]
+    )
     scenario_b = compute_scenario_b(
-        balance=loan["balance"],
+        balance=current_balance,
         new_annual_rate=rate_data["rate"] / 100,
         new_term_months=refi["new_term_months"],
         closing_costs=refi["closing_costs"],
