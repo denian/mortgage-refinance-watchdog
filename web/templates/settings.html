@@ -46,7 +46,7 @@
       <div class="payment-row">
         <input type="date" name="payment_date" value="{{ p.date }}" required>
         <input type="number" name="payment_amount" value="{{ p.amount }}"
-               step="100" min="1" placeholder="Amount ($)" required>
+               step="any" min="1" placeholder="Amount ($)" required>
         <button type="button" class="btn-toggle-pw" onclick="this.parentElement.remove()">Remove</button>
       </div>
       {% endfor %}
@@ -156,7 +156,7 @@ function addPaymentRow() {
   const amount = document.createElement('input');
   amount.type = 'number';
   amount.name = 'payment_amount';
-  amount.step = '100';
+  amount.step = 'any';
   amount.min = '1';
   amount.placeholder = 'Amount ($)';
   amount.required = true;
