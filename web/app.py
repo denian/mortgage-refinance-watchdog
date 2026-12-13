@@ -1,17 +1,20 @@
+import asyncio
 import threading
 from datetime import date
 from pathlib import Path
 from typing import Annotated
+from urllib.parse import urlencode
 
 import markdown as md_lib
 from fastapi import FastAPI, Form, Request, BackgroundTasks
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from src.calculator import compute_scenario_remaining
+from src.calculator import compute_scenario_remaining, loan_timeline
 from src.config import get_full_config, save_config, save_secret, load_config, ENV_PATH
 from src.emailer import test_smtp_connection
+from web import auth
 
 ROOT = Path(__file__).parent.parent
 REPORTS_DIR = ROOT / "reports"
@@ -22,7 +25,103 @@ app = FastAPI(title="Mortgage Monitor", description="Mortgage Refinance Watchdog
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
 
+
+def _static_url(name: str) -> str:
+    """URL of a static file with its modification time as a version, so browsers
+    fetch it again after it changes instead of reusing a stale cached copy."""
+    try:
+        version = int((STATIC_DIR / name).stat().st_mtime)
+    except OSError:
+        version = 0
+    return f"/static/{name}?v={version}"
+
+
+templates.env.globals["static_url"] = _static_url
+
 _run_lock = threading.Lock()
+
+# Paths reachable without signing in: the sign-in page itself, its stylesheet,
+# and a health check for uptime monitors.
+_PUBLIC_PATHS = {"/login", "/healthz"}
+
+
+@app.middleware("http")
+async def require_sign_in(request: Request, call_next):
+    path = request.url.path
+    password = auth.load_password(ENV_PATH)
+    request.state.authed = auth.token_valid(request.cookies.get(auth.COOKIE_NAME), password)
+    if request.state.authed or path in _PUBLIC_PATHS or path.startswith("/static/"):
+        return await call_next(request)
+    # Come back to the page after signing in (forms that were POSTed go home).
+    target = path + (f"?{request.url.query}" if request.url.query else "")
+    if request.method != "GET":
+        target = "/"
+    login_url = "/login" if target == "/" else "/login?" + urlencode({"next": target})
+    return RedirectResponse(login_url, status_code=303)
+
+
+def _client(request: Request) -> str:
+    return request.client.host if request.client else "unknown"
+
+
+@app.get("/healthz", response_class=PlainTextResponse)
+async def healthz():
+    return "ok"
+
+
+@app.get("/login", response_class=HTMLResponse)
+async def login_get(request: Request, next: str = "/"):
+    if request.state.authed:
+        return RedirectResponse(auth.safe_next(next), status_code=303)
+    return _login_page(request, next)
+
+
+def _login_page(request: Request, next: str, error: str | None = None, status_code: int = 200):
+    return templates.TemplateResponse(
+        "login.html",
+        {
+            "request": request,
+            "next": auth.safe_next(next),
+            "error": error,
+            "configured": bool(auth.load_password(ENV_PATH)),
+            "hide_nav": True,
+        },
+        status_code=status_code,
+    )
+
+
+@app.post("/login")
+async def login_post(
+    request: Request,
+    password: Annotated[str, Form()] = "",
+    next: Annotated[str, Form()] = "/",
+):
+    client = _client(request)
+    if auth.locked_out(client):
+        return _login_page(request, next, "Too many wrong attempts. Try again in 15 minutes.", 429)
+    expected = auth.load_password(ENV_PATH)
+    if not auth.password_matches(password, expected):
+        auth.record_failure(client)
+        await asyncio.sleep(1)
+        return _login_page(request, next, "Wrong password.", 401)
+    auth.clear_failures(client)
+    resp = RedirectResponse(auth.safe_next(next), status_code=303)
+    resp.set_cookie(
+        auth.COOKIE_NAME,
+        auth.make_token(expected),
+        max_age=auth.SESSION_SECONDS,
+        httponly=True,
+        samesite="lax",
+        secure=request.url.scheme == "https",
+    )
+    return resp
+
+
+@app.post("/logout")
+async def logout():
+    resp = RedirectResponse("/login", status_code=303)
+    resp.delete_cookie(auth.COOKIE_NAME)
+    return resp
 
 
 def _flash(response: RedirectResponse, message: str, kind: str = "info") -> None:
@@ -97,6 +196,43 @@ def _whatif_points() -> list[dict] | None:
     return points
 
 
+def _timeline_data() -> dict | None:
+    """Data for the two timeline charts on the main page: the loan so far
+    (balance and cumulative interest) and its whole life to the predicted
+    final payment, next to the original schedule without extra payments."""
+    try:
+        cfg = load_config()
+    except ValueError:
+        return None
+    loan = cfg["loan"]
+    if not loan.get("first_payment_date"):
+        return None
+    today = date.today()
+    loan_args = (loan["balance"], loan["rate"], loan["remaining_months"], loan["first_payment_date"])
+    points = loan_timeline(*loan_args, cfg.get("principal_payments", []) or [], as_of=today)
+    original = loan_timeline(*loan_args, [], as_of=date.min)
+
+    def row(p: dict) -> list:
+        return [p["date"].isoformat(), round(p["balance"]), round(p["interest_paid"])]
+
+    history = [row(p) for p in points if not p["projected"]]
+    projected = [row(p) for p in points if p["projected"]]
+    payoff, original_payoff = points[-1]["date"], original[-1]["date"]
+    return {
+        "today": today.isoformat(),
+        "history": history,
+        # Projection starts from the last real point so the lines join up.
+        "projected": history[-1:] + projected,
+        "original": [row(p) for p in original],
+        "payoff": payoff.isoformat(),
+        "original_payoff": original_payoff.isoformat(),
+        "months_earlier": (original_payoff.year - payoff.year) * 12
+        + original_payoff.month - payoff.month,
+        "interest_total": round(points[-1]["interest_paid"]),
+        "original_interest_total": round(original[-1]["interest_paid"]),
+    }
+
+
 @app.get("/", response_class=HTMLResponse)
 async def index(request: Request):
     latest = REPORTS_DIR / "latest.md"
@@ -117,6 +253,7 @@ async def index(request: Request):
             "report_before": report_before,
             "report_after": report_after,
             "whatif_points": whatif_points,
+            "timeline": _timeline_data() if whatif_points else None,
             "flash": flash,
             "reports": _list_reports()[:5],
         },

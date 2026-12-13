@@ -97,6 +97,72 @@ def compute_scenario_remaining(
     }
 
 
+def loan_timeline(
+    balance: float,
+    annual_rate: float,
+    term_months: int,
+    first_payment_date: date,
+    principal_payments: list[dict],
+    as_of: date | None = None,
+) -> list[dict]:
+    """Balance and cumulative interest over the whole life of the loan.
+
+    Same model as compute_scenario_remaining: payments up to `as_of` (scheduled
+    ones plus the extra principal-only payments on their own dates) are history;
+    after that only scheduled payments are projected, until payoff. One point
+    per payment, plus a starting point a month before the first scheduled
+    payment (or at the first extra payment, if that is earlier). Each point:
+    date, balance, interest_paid (cumulative) and projected (True after as_of).
+    """
+    as_of = as_of or date.today()
+    pmt = monthly_payment(balance, annual_rate, term_months)
+    monthly_rate = annual_rate / 12
+
+    events = []
+    k = 0
+    while k < term_months:
+        due = _add_months(first_payment_date, k)
+        if due > as_of:
+            break
+        events.append((due, 0, pmt))
+        k += 1
+    for p in principal_payments:
+        if p["date"] <= as_of:
+            events.append((p["date"], 1, float(p["amount"])))
+    events.sort(key=lambda e: (e[0], e[1]))
+
+    start = _add_months(first_payment_date, -1)
+    if events and events[0][0] < start:
+        start = events[0][0]
+    points = [{"date": start, "balance": balance, "interest_paid": 0.0, "projected": False}]
+
+    remaining = balance
+    interest_paid = 0.0
+
+    def pay_scheduled() -> None:
+        nonlocal remaining, interest_paid
+        interest = remaining * monthly_rate
+        interest_paid += interest
+        remaining -= min(pmt - interest, remaining)
+
+    for when, kind, amount in events:
+        if remaining <= 0.005:
+            break
+        if kind == 0:
+            pay_scheduled()
+        else:
+            remaining -= min(amount, remaining)
+        points.append({"date": when, "balance": remaining,
+                       "interest_paid": interest_paid, "projected": False})
+
+    while remaining > 0.005:
+        pay_scheduled()
+        points.append({"date": _add_months(first_payment_date, k), "balance": remaining,
+                       "interest_paid": interest_paid, "projected": True})
+        k += 1
+    return points
+
+
 def _add_months(d: date, n: int) -> date:
     year, month = divmod(d.month - 1 + n, 12)
     return date(d.year + year, month + 1, min(d.day, 28))

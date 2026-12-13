@@ -16,6 +16,8 @@ def build_report_data(
     history: pd.Series,
     run_date: str = "",
     scenario_remaining: dict | None = None,
+    scenario_b15: dict | None = None,
+    rate_15: dict | None = None,
 ) -> dict:
     run_date = run_date or date.today().isoformat()
     week_high = float(history.max()) if not history.empty else None
@@ -26,6 +28,8 @@ def build_report_data(
         "scenario_a": scenario_a,
         "scenario_remaining": scenario_remaining,
         "scenario_b": scenario_b,
+        "scenario_b15": scenario_b15,
+        "rate_15": rate_15,
         "analysis": analysis,
         "week_high": week_high,
         "week_low": week_low,
@@ -48,6 +52,8 @@ def print_console_report(report_data: dict) -> None:
     print(f"\nData Source : {rate['source']}")
     print(f"Rate Date   : {rate['date']}")
     print(f"Current Rate: {rate['rate']}%  (30-yr fixed, national avg)")
+    if d.get("rate_15"):
+        print(f"15-yr Rate  : {d['rate_15']['rate']}%  (15-yr fixed, national avg)")
 
     if d["week_high"] is not None:
         print(
@@ -57,19 +63,16 @@ def print_console_report(report_data: dict) -> None:
     print(f"\n{'─' * 60}")
     print(f"  SCENARIO COMPARISON")
     print(f"{'─' * 60}")
-    rows = _comparison_rows(a, b, r)
+    # The terminal has room for metrics down and scenarios across.
+    scenarios = _scenario_rows(a, b, r, d.get("scenario_b15"))
     col_w = 20
     val_w = 19
-    if r is not None:
-        print(f"  {'Metric':<{col_w}} {'Current Loan':>{val_w}}  {'Remaining':>{val_w}}  {'Refinanced':>{val_w}}")
-        print(f"  {'─' * col_w} {'─' * val_w}  {'─' * val_w}  {'─' * val_w}")
-        for label, va, vr, vb in rows:
-            print(f"  {label:<{col_w}} {va:>{val_w}}  {vr:>{val_w}}  {vb:>{val_w}}")
-    else:
-        print(f"  {'Metric':<{col_w}} {'Current Loan':>{val_w}}  {'Refinanced':>{val_w}}")
-        print(f"  {'─' * col_w} {'─' * val_w}  {'─' * val_w}")
-        for label, va, vb in rows:
-            print(f"  {label:<{col_w}} {va:>{val_w}}  {vb:>{val_w}}")
+    short = {"Current Loan (remaining)": "Remaining"}
+    names = [short.get(n, n.replace("Refinanced", "Refi")) for n, _ in scenarios]
+    print(f"  {'Metric':<{col_w}}" + "".join(f" {n:>{val_w}}" for n in names))
+    print(f"  {'─' * col_w}" + f" {'─' * val_w}" * len(names))
+    for i, label in enumerate(METRICS):
+        print(f"  {label:<{col_w}}" + "".join(f" {vals[i]:>{val_w}}" for _, vals in scenarios))
 
     if r is not None:
         print(
@@ -114,9 +117,11 @@ def render_markdown(report_data: dict) -> str:
         f"**Run date:** {d['run_date']}  ",
         f"**Data source:** {rate['source']}  ",
         f"**Rate observation date:** {rate['date']}  ",
-        f"**Current 30-yr fixed rate:** {rate['rate']}%",
-        f"",
+        f"**Current 30-yr fixed rate:** {rate['rate']}%" + ("  " if d.get("rate_15") else ""),
     ]
+    if d.get("rate_15"):
+        lines.append(f"**Current 15-yr fixed rate:** {d['rate_15']['rate']}%")
+    lines.append("")
 
     if d["week_high"] is not None:
         lines += [
@@ -130,26 +135,20 @@ def render_markdown(report_data: dict) -> str:
         f"## Scenario Comparison",
         f"",
     ]
+    # One row per scenario, metrics across.
+    lines += [
+        "| Scenario | " + " | ".join(METRICS) + " |",
+        "|---" * (len(METRICS) + 1) + "|",
+    ]
+    for name, values in _scenario_rows(a, b, r, d.get("scenario_b15")):
+        lines.append(f"| {name} | " + " | ".join(values) + " |")
     if r is not None:
-        lines += [
-            f"| Metric | Current Loan | Current Loan (remaining) | Refinanced Loan |",
-            f"|---|---|---|---|",
-        ]
-        for label, va, vr, vb in _comparison_rows(a, b, r):
-            lines.append(f"| {label} | {va} | {vr} | {vb} |")
         lines += [
             f"",
             f"*Principal-only payments to date: "
             f"{format_currency(r['extra_principal_paid'])} — interest saved: "
             f"{format_currency(r['interest_saved'])}*",
         ]
-    else:
-        lines += [
-            f"| Metric | Current Loan | Refinanced Loan |",
-            f"|---|---|---|",
-        ]
-        for label, va, vb in _comparison_rows(a, b):
-            lines.append(f"| {label} | {va} | {vb} |")
 
     lines += [
         f"",
@@ -194,46 +193,65 @@ def save_report(markdown: str, run_date: str = "") -> Path:
     return timestamped
 
 
-def _comparison_rows(a: dict, b: dict, r: dict | None = None) -> list[tuple]:
-    def _term(s: dict) -> str:
-        return f"{s['term_months'] / 12:.1f} years ({s['term_months']} mo)".replace(".0 ", " ")
+METRICS = [
+    "Loan Balance",
+    "Interest Rate",
+    "Term",
+    "Monthly Payment",
+    "Total Interest",
+    "Closing Costs",
+    "Total Cost",
+]
 
-    a_col = [
-        format_currency(a["balance"]),
+
+def _term(s: dict) -> str:
+    months = s["term_months"]
+    return f"{months // 12} yr" if months % 12 == 0 else f"{months / 12:.1f} yr ({months} mo)"
+
+
+def _dollars(value: float) -> str:
+    """Whole dollars: the table has eight columns and cents add nothing to lifetime totals."""
+    return format_currency(round(value)).removesuffix(".00")
+
+
+def _refi_name(s: dict) -> str:
+    months = s["term_months"]
+    return f"Refinanced ({months // 12}-yr fixed)" if months % 12 == 0 else f"Refinanced ({months}-mo fixed)"
+
+
+def _scenario_rows(a: dict, b: dict, r: dict | None = None, b15: dict | None = None) -> list[tuple]:
+    """(scenario name, values in METRICS order), in display order: current loan,
+    current loan as it stands today (if known), refinanced at the configured term,
+    refinanced at 15 years (if a 15-year rate was available)."""
+    rows = [("Current Loan", [
+        _dollars(a["balance"]),
         format_percent(a["annual_rate"]),
         _term(a),
-        format_currency(a["monthly_payment"]),
-        format_currency(a["total_interest"]),
+        _dollars(a["monthly_payment"]),
+        _dollars(a["total_interest"]),
         "—",
-        format_currency(a["balance"] + a["total_interest"]),
-    ]
-    b_col = [
-        format_currency(b["balance"]),
-        format_percent(b["annual_rate"]),
-        _term(b),
-        format_currency(b["monthly_payment"]),
-        format_currency(b["total_interest"]),
-        format_currency(b["closing_costs"]),
-        format_currency(b["balance"] + b["total_cost"]),
-    ]
-    labels = [
-        "Loan Balance",
-        "Interest Rate",
-        "Term",
-        "Monthly Payment",
-        "Total Interest",
-        "Closing Costs",
-        "Total Cost",
-    ]
-    if r is None:
-        return list(zip(labels, a_col, b_col))
-    r_col = [
-        format_currency(r["balance"]),
-        format_percent(r["annual_rate"]),
-        _term(r),
-        format_currency(r["monthly_payment"]),
-        format_currency(r["total_interest"]),
-        "—",
-        format_currency(r["total_cost"]),
-    ]
-    return list(zip(labels, a_col, r_col, b_col))
+        _dollars(a["balance"] + a["total_interest"]),
+    ])]
+    if r is not None:
+        rows.append(("Current Loan (remaining)", [
+            _dollars(r["balance"]),
+            format_percent(r["annual_rate"]),
+            _term(r),
+            _dollars(r["monthly_payment"]),
+            _dollars(r["total_interest"]),
+            "—",
+            _dollars(r["total_cost"]),
+        ]))
+    for refi in (b, b15):
+        if refi is None:
+            continue
+        rows.append((_refi_name(refi), [
+            _dollars(refi["balance"]),
+            format_percent(refi["annual_rate"]),
+            _term(refi),
+            _dollars(refi["monthly_payment"]),
+            _dollars(refi["total_interest"]),
+            _dollars(refi["closing_costs"]),
+            _dollars(refi["balance"] + refi["total_cost"]),
+        ]))
+    return rows

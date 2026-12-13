@@ -231,6 +231,14 @@ tbody tr:last-child td { border-bottom: none; }
 tbody tr:hover td { background: var(--bg); }
 .report table { border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
 .report thead { background: var(--bg); }
+/* Scenario table: values stay on one line; headings wrap, and the scenario
+   column is narrow so each name takes two or three lines. The .table-wrap
+   prefix outranks the phone rule that keeps every cell on one line. */
+.report th, .report td { padding: .625rem .625rem; }
+.report td:not(:first-child) { white-space: nowrap; }
+.report .table-wrap th { white-space: normal; }
+.report .table-wrap th:first-child,
+.report .table-wrap td:first-child { white-space: normal; width: 6rem; min-width: 6rem; }
 
 .table-wrap {
   overflow-x: auto;
@@ -281,6 +289,84 @@ tbody tr:hover td { background: var(--bg); }
   color: var(--text);
 }
 .whatif-sub { font-size: .8125rem; color: var(--text-muted); }
+
+/* ── Timeline charts (main page, below the what-if slider) ── */
+:root {
+  --tl-balance:   #2a78d6;
+  --tl-interest:  #eb6834;
+  --tl-reference: #898781;
+  --tl-interest-original: #1baf7a;
+  --tl-grid:      #e1e0d9;
+  --tl-axis-line: #c3c2b7;
+}
+.timeline-charts { display: grid; gap: 1.25rem; margin: 1.25rem 0; }
+.tl-chart {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 1rem 1.125rem .75rem;
+  background: var(--surface);
+  min-width: 0;
+}
+.tl-title { font-size: .9375rem; font-weight: 600; color: var(--text); }
+.tl-sub { font-size: .8125rem; color: var(--text-sub); margin-top: .125rem; }
+.tl-note { font-size: .75rem; color: var(--text-muted); margin-top: .125rem; }
+.tl-legend {
+  display: flex; flex-wrap: wrap; gap: .25rem 1rem;
+  font-size: .75rem; color: var(--text-sub);
+  margin: .75rem 0 .25rem;
+}
+.tl-legend span { display: inline-flex; align-items: center; gap: .375rem; }
+.tl-key { display: inline-block; width: 14px; height: 2px; border-radius: 1px; flex: none; }
+.tl-key-dash {
+  background: repeating-linear-gradient(90deg, var(--text-sub) 0 4px, transparent 4px 7px);
+}
+.tl-plot { position: relative; width: 100%; }
+.tl-plot svg { display: block; overflow: visible; }
+.tl-grid { stroke: var(--tl-grid); stroke-width: 1; }
+.tl-baseline { stroke: var(--tl-axis-line); stroke-width: 1; }
+.tl-today { stroke: var(--tl-axis-line); stroke-width: 1; }
+.tl-cross { stroke: var(--text-muted); stroke-width: 1; pointer-events: none; }
+.tl-dot { stroke: var(--surface); stroke-width: 2; pointer-events: none; }
+.tl-axis { font-size: 11px; fill: var(--text-muted); }
+.tl-mark-label, .tl-end-name, .tl-end-value, .tl-today-label {
+  paint-order: stroke; stroke: var(--surface); stroke-width: 4px; stroke-linejoin: round;
+}
+.tl-mark-label { font-size: 11px; font-weight: 500; fill: var(--text-sub); }
+.tl-end-name { font-size: 11px; fill: var(--text-sub); }
+.tl-end-value { font-size: 12px; font-weight: 600; fill: var(--text); }
+.tl-hit { cursor: crosshair; outline: none; }
+.tl-hit:focus-visible { stroke: var(--indigo); stroke-width: 1; }
+.tl-tooltip {
+  position: absolute; z-index: 5; pointer-events: none;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-md);
+  padding: .5rem .625rem;
+  font-size: .75rem;
+  white-space: nowrap;
+}
+.tl-tip-date { color: var(--text-sub); margin-bottom: .25rem; }
+.tl-tip-row { display: flex; align-items: center; gap: .4rem; line-height: 1.6; }
+.tl-tip-row strong { color: var(--text); font-weight: 600; }
+.tl-tip-name { color: var(--text-muted); }
+.tl-table { margin-top: .5rem; font-size: .8125rem; }
+.tl-table summary { cursor: pointer; color: var(--indigo); font-size: .8125rem; width: fit-content; }
+.tl-table .table-wrap { max-height: 320px; overflow: auto; margin-top: .5rem; }
+.tl-table table { font-size: .8125rem; }
+
+/* ── Sign in ── */
+.btn-signout {
+  background: none; border: none; cursor: pointer;
+  color: var(--text-sub); font: inherit; font-size: .875rem; font-weight: 500;
+  padding: .375rem .75rem; border-radius: var(--radius);
+}
+.btn-signout:hover { background: var(--bg); color: var(--text); }
+.login-card { max-width: 380px; margin: 3rem auto; }
+.login-card h1 { font-size: 1.125rem; font-weight: 600; margin-bottom: 1rem; }
+.login-submit { width: 100%; margin: .5rem 0 0; padding: .55rem; }
+.login-error { color: #991b1b; font-size: .8125rem; margin: .5rem 0; }
+.login-note { color: var(--text-muted); font-size: .75rem; margin-top: .875rem; text-align: center; }
 
 /* ── Badges ── */
 .badge {

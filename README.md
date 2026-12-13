@@ -42,7 +42,7 @@ pip install -r requirements.txt
 
 # 3. Copy the secrets template and fill in your values
 cp .env.example .env
-nano .env          # set FRED_API_KEY and SMTP_PASSWORD
+nano .env          # set FRED_API_KEY, SMTP_PASSWORD and WEB_PASSWORD
 
 # 4. Copy the sample config and fill in your loan details
 cp config-sample.yaml config.yaml
@@ -161,6 +161,13 @@ kill $(cat logs/web.pid)
 ```
 
 Then open http://your-server:9090 in a browser.
+
+The web UI asks for a password: set `WEB_PASSWORD=...` in `.env` (any long phrase).
+Until it's set, nobody can sign in. A sign-in lasts 30 days per browser; changing the
+password signs everyone out. `/healthz` stays open for uptime monitors.
+
+To get a phone alert when the weekly check fails, set `HA_WEBHOOK_URL` in `.env` to a
+Home Assistant webhook that forwards `{"title", "message"}` to a notification.
 
 ### Opening port 9090 on Linux
 

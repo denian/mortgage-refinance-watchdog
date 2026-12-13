@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 
 from src.config import get_full_config
-from src.rate_fetcher import fetch_current_rate, fetch_rate_history, RateFetchError
+from src.rate_fetcher import fetch_current_rate, fetch_15yr_rate, fetch_rate_history, RateFetchError
 from src.calculator import (
     compute_scenario_a,
     compute_scenario_b,
@@ -13,6 +13,7 @@ from src.calculator import (
 )
 from src.report import build_report_data, print_console_report, render_markdown, save_report
 from src.emailer import build_subject, send_email
+from src.alert import send_alert
 
 logging.basicConfig(
     level=logging.INFO,
@@ -22,6 +23,12 @@ logging.basicConfig(
 log = logging.getLogger(__name__)
 
 __version__ = "1.0.0"
+
+ALERT_TITLE = "Mortgage monitor failed"
+
+
+def _alert(secrets: dict, message: str) -> None:
+    send_alert(secrets.get("HA_WEBHOOK_URL", ""), ALERT_TITLE, message)
 
 
 def run(dry_run: bool = False, config_path: Path | None = None) -> None:
@@ -37,9 +44,16 @@ def run(dry_run: bool = False, config_path: Path | None = None) -> None:
         rate_data = fetch_current_rate(api_key=secrets.get("FRED_API_KEY", ""))
     except RateFetchError as exc:
         log.error("Failed to fetch mortgage rate: %s", exc)
+        if not dry_run:
+            _alert(secrets, f"This week's rate check couldn't get a mortgage rate, so no report was sent.\n{exc}")
         sys.exit(1)
 
     log.info("Rate: %.2f%% (as of %s, source: %s)", rate_data["rate"], rate_data["date"], rate_data["source"])
+
+    # Optional: a missing 15-year rate only leaves that row out of the report.
+    rate_15 = fetch_15yr_rate(api_key=secrets.get("FRED_API_KEY", ""))
+    if rate_15:
+        log.info("15-yr rate: %.2f%% (as of %s)", rate_15["rate"], rate_15["date"])
 
     log.info("Fetching rate history...")
     try:
@@ -72,6 +86,15 @@ def run(dry_run: bool = False, config_path: Path | None = None) -> None:
         new_term_months=refi["new_term_months"],
         closing_costs=refi["closing_costs"],
     )
+    # Shown next to the main scenario for comparison; the alert still uses the configured term.
+    scenario_b15 = None
+    if rate_15:
+        scenario_b15 = compute_scenario_b(
+            balance=current_balance,
+            new_annual_rate=rate_15["rate"] / 100,
+            new_term_months=180,
+            closing_costs=refi["closing_costs"],
+        )
     analysis = compute_break_even(
         scenario_a=scenario_a,
         scenario_b=scenario_b,
@@ -82,6 +105,8 @@ def run(dry_run: bool = False, config_path: Path | None = None) -> None:
     report_data = build_report_data(
         rate_data, scenario_a, scenario_b, analysis, history,
         scenario_remaining=scenario_remaining,
+        scenario_b15=scenario_b15,
+        rate_15=rate_15,
     )
     print_console_report(report_data)
 
@@ -111,6 +136,8 @@ def run(dry_run: bool = False, config_path: Path | None = None) -> None:
         log.info("Email sent successfully.")
     except Exception as exc:
         log.error("Failed to send email: %s", exc)
+        _alert(secrets, f"This week's report was made (rate {rate_data['rate']:.2f}%) but the email failed: "
+                        f"{type(exc).__name__}. It's saved in reports/ on the server.")
 
 
 def main() -> None:
@@ -142,6 +169,12 @@ def main() -> None:
         raise
     except Exception as exc:
         log.error("Unexpected error: %s", exc, exc_info=True)
+        if not args.dry_run:
+            try:
+                from src.config import load_secrets
+                _alert(load_secrets(), f"The weekly check stopped with an error: {type(exc).__name__}: {exc}")
+            except Exception:
+                pass
         sys.exit(1)
 
 

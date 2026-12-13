@@ -7,6 +7,7 @@ from src.calculator import (
     compute_scenario_a,
     compute_scenario_b,
     compute_scenario_remaining,
+    loan_timeline,
     compute_break_even,
     format_currency,
     format_percent,
@@ -152,3 +153,38 @@ def test_format_percent():
     assert format_percent(0.065) == "6.5%"
     assert format_percent(0.055) == "5.5%"
     assert format_percent(0.10) == "10%"
+
+
+def test_loan_timeline_agrees_with_scenario_remaining():
+    # The charts must tell the same story as the report's numbers.
+    payments = [
+        {"date": date(2025, 3, 10), "amount": 8_000},
+        {"date": date(2025, 6, 5), "amount": 5_000},
+    ]
+    args = (500_000, 0.06, 360, date(2025, 2, 1), payments)
+    as_of = date(2025, 7, 15)
+    points = loan_timeline(*args, as_of=as_of)
+    scenario = compute_scenario_remaining(*args, as_of=as_of)
+
+    assert points[0] == {"date": date(2025, 1, 1), "balance": 500_000,
+                         "interest_paid": 0.0, "projected": False}
+    history = [p for p in points if not p["projected"]]
+    assert history[-1]["balance"] == pytest.approx(scenario["balance"], abs=0.01)
+    assert all(p["date"] > as_of for p in points if p["projected"])
+    assert points[-1]["balance"] == pytest.approx(0, abs=0.01)
+    assert points[-1]["interest_paid"] == pytest.approx(scenario["total_interest"], abs=0.01)
+    # 6 scheduled + 2 extra payments so far, then the rest of the schedule
+    # (remaining full months plus one final partial payment).
+    assert len(history) == 1 + 6 + 2
+    assert len(points) - len(history) == scenario["term_months"] + 1
+    dates = [p["date"] for p in points]
+    assert dates == sorted(dates)
+    balances = [p["balance"] for p in points]
+    assert all(a >= b for a, b in zip(balances, balances[1:]))
+
+
+def test_loan_timeline_original_schedule():
+    points = loan_timeline(800_000, 0.065, 360, date(2026, 4, 1), [], as_of=date.min)
+    assert len(points) == 361
+    assert points[-1]["date"] == date(2056, 3, 1)
+    assert points[-1]["interest_paid"] == pytest.approx(total_interest(800_000, 0.065, 360), abs=0.01)

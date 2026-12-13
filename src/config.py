@@ -71,6 +71,8 @@ def load_secrets(env_path: Path = ENV_PATH) -> dict:
     return {
         "FRED_API_KEY": os.getenv("FRED_API_KEY", ""),
         "SMTP_PASSWORD": os.getenv("SMTP_PASSWORD", ""),
+        # Optional: Home Assistant webhook for phone alerts when the weekly check fails.
+        "HA_WEBHOOK_URL": os.getenv("HA_WEBHOOK_URL", ""),
     }
 
 

@@ -20,6 +20,38 @@
             <span class="whatif-sub" id="whatif-sub"></span>
           </div>
         </div>
+        {% if timeline %}
+        <div class="timeline-charts">
+          <figure class="tl-chart" id="tl-sofar">
+            <figcaption>
+              <div class="tl-title">Your loan so far</div>
+              <div class="tl-sub" id="tl-sofar-sub"></div>
+            </figcaption>
+            <div class="tl-legend">
+              <span><i class="tl-key" style="background:var(--tl-balance)"></i>Balance</span>
+              <span><i class="tl-key" style="background:var(--tl-interest)"></i>Interest paid</span>
+            </div>
+            <div class="tl-plot"><div class="tl-tooltip" hidden></div></div>
+            <details class="tl-table"><summary>Show as table</summary><div class="table-wrap"><table></table></div></details>
+          </figure>
+          <figure class="tl-chart" id="tl-life">
+            <figcaption>
+              <div class="tl-title">Whole loan: final payment <span id="tl-life-payoff"></span></div>
+              <div class="tl-sub" id="tl-life-sub"></div>
+              <div class="tl-note">Projection assumes the regular monthly payment from today on, with no more extra payments.</div>
+            </figcaption>
+            <div class="tl-legend">
+              <span><i class="tl-key" style="background:var(--tl-balance)"></i>Balance</span>
+              <span><i class="tl-key" style="background:var(--tl-interest)"></i>Interest paid</span>
+              <span><i class="tl-key tl-key-dash"></i>Projected</span>
+              <span><i class="tl-key" style="background:var(--tl-reference)"></i>Original schedule balance</span>
+              <span><i class="tl-key" style="background:var(--tl-interest-original)"></i>Projected interest (no extra payments)</span>
+            </div>
+            <div class="tl-plot"><div class="tl-tooltip" hidden></div></div>
+            <details class="tl-table"><summary>Show as table</summary><div class="table-wrap"><table></table></div></details>
+          </figure>
+        </div>
+        {% endif %}
         {{ report_after | safe }}
       {% else %}
         {{ report_html | safe }}
@@ -86,6 +118,11 @@
   slider.addEventListener('input', updateWhatif);
   updateWhatif();
 </script>
+{% endif %}
+
+{% if timeline %}
+<script>window.TIMELINE = {{ timeline | tojson }};</script>
+<script src="{{ static_url('charts.js') }}"></script>
 {% endif %}
 
 {% endblock %}

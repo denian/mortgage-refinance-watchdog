@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Mortgage Monitor</title>
-  <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="{{ static_url('style.css') }}">
 </head>
 <body>
   <nav class="navbar">
@@ -12,6 +12,7 @@
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="color:var(--indigo)"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
       Mortgage Monitor
     </a>
+    {% if not hide_nav %}
     <div class="navbar-links">
       <a href="/">Report</a>
       <a href="/reports">History</a>
@@ -19,7 +20,13 @@
       <form method="POST" action="/run" style="display:inline">
         <button type="submit" class="btn-run">Run Now</button>
       </form>
+      {% if request.state.authed %}
+      <form method="POST" action="/logout" style="display:inline">
+        <button type="submit" class="btn-signout">Sign out</button>
+      </form>
+      {% endif %}
     </div>
+    {% endif %}
   </nav>
 
   {% if flash %}
